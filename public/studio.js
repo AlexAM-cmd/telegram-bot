@@ -38,6 +38,17 @@ const MODULE_LABELS = { catalog: ['محصولات و فایل‌ها','Catalog']
 const vModuleName = key => MODULE_LABELS[key]?.[S.lang === 'en' ? 1 : 0] || key;
 function vError(code) {
   const messages = {
+    wizard_api_key_required: ['کلید ۳۲ کاراکتری API ویزارد را وارد کنید.','Enter the 32-character Wizard API key.'],
+    wizard_api_url_required: ['نشانی API باید به /api/v1/ ختم شود.','API URL must end in /api/v1/.'],
+    wizard_insufficient_balance: ['کیف پول نمایندگی ویزارد را شارژ کنید.','Top up the Wizard reseller wallet.'],
+    wizard_price_below_cost_floor: ['قیمت یا تخفیف باعث کاهش سود از حد مجاز شده؛ قیمت پلن را اصلاح کنید.','Price or discount is below the cost floor; update the plan.'],
+    wizard_manual_review_required: ['نتیجه قطعی نیست؛ گردش حساب ویزارد را بررسی و از بررسی دستی استفاده کنید.','Outcome uncertain; inspect the upstream ledger and use manual review.'],
+    wizard_unlimited_unavailable: ['نامحدود برای حساب نمایندگی فعال نیست.','Unlimited data is not enabled for this account.'],
+    wizard_account_mismatch: ['کلید جدید مربوط به حساب نمایندگی دیگری است.','The new key belongs to a different reseller account.'],
+    wizard_http_403: ['دسترسی API رد شد؛ کلید و فعال بودن API را بررسی کنید.','API access rejected; check the key and API activation.'],
+    wizard_http_404: ['کلید یا نشانی API یافت نشد.','API key or endpoint was not found.'],
+    wizard_live_info_required: ['اطلاعات لحظه‌ای سرویس فعلاً در دسترس نیست.','Live service data is unavailable.'],
+    wizard_fallback_unsupported: ['برای ویزارد پنل جایگزین تنظیم نکنید.','Do not configure a fallback for Wizard.'],
     password_change_required: ['ابتدا رمز خصوصی پنل را تعیین کنید.', 'Set your private panel password first.'],
     default_password_not_allowed: ['رمز عمومی اولیه را نمی‌توان به عنوان رمز خصوصی ذخیره کرد.', 'The public initial password cannot be your private password.'],
     request_too_large: ['حجم درخواست بیش از حد مجاز است.', 'The request exceeds the size limit.'],

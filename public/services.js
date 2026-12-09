@@ -12,6 +12,7 @@ const svBtn = (label, act, data = "", primary = false) =>
 // conditional blocks carry data-pf="<group> [group2 …]" and svApplyPf hides the
 // rest whenever the type dropdown changes.
 const SV_PF_API_PANELS = [
+  "wizard_xray",
   "remnawave",
   "rebecca",
   "marzban",
@@ -33,7 +34,7 @@ const SV_PF_GROUPS = {
   "pf-api": SV_PF_API_PANELS,
   "pf-url": SV_PF_API_PANELS,
   "pf-login": ["marzban", "marzban_v1", "marzneshin", "pasarguard", "xui", "alireza", "alireza_inbound", "ibsng", "mikrotik"],
-  "pf-token": ["remnawave", "rebecca","marzban", "marzban_v1", "marzneshin", "pasarguard", "xui_token", "sui", "hiddify", "wgdashboard", "guard"],
+  "pf-token": ["wizard_xray", "remnawave", "rebecca","marzban", "marzban_v1", "marzneshin", "pasarguard", "xui_token", "sui", "hiddify", "wgdashboard", "guard"],
   "pf-inbound": ["xui", "xui_token", "alireza", "alireza_inbound"],
   "pf-ids": ["marzban_v1", "marzneshin", "pasarguard", "guard"],
   "pf-squads": ["remnawave"],
@@ -452,7 +453,7 @@ async function svPanels() {
       ? d.rows
           .map(
             (p) =>
-              `<div class="v-row"><span class="v-icon">${vIcon(p.type === "stock" ? "warehouse" : "server")}</span><div class="v-row-main"><p class="text-sm font-bold">${esc(p.title)} ${svBadge(p.enabled ? "active" : "disabled")} ${p.emergency ? '<span class="v-badge warn">' + L("اضطراری", "Emergency") + "</span>" : ""}</p><p class="v-meta">${esc(SV.meta.providers[p.type]?.label || p.type)} · ${esc(p.location)} · ${p.health ? (p.health.ok ? `<span class="sv-health-ok">${vIcon("check-circle-2")} ${p.health.ms} ms</span>` : `<span class="sv-health-warn">${vIcon("triangle-alert")} ${esc(vError(p.health.error))}</span>`) : L("اتصال آزمایش نشده", "Not tested")}</p></div><div class="v-actions">${svBtn(L("ویرایش", "Edit"), "svPanelEdit", `data-id="${p.id}"`)}${svBtn(L("آزمایش", "Test"), "svTestPanel", `data-id="${p.id}"`)}${p.capabilities.includes("inbounds") ? svBtn(L("منابع", "Resources"), "svResources", `data-id="${p.id}"`) : ""}${p.capabilities.includes("nodes") ? svBtn(L("نودها", "Nodes"), "svNodes", `data-id="${p.id}"`) : ""}</div></div>`,
+              `<div class="v-row"><span class="v-icon">${vIcon(p.type === "stock" ? "warehouse" : "server")}</span><div class="v-row-main"><p class="text-sm font-bold">${esc(p.title)} ${svBadge(p.enabled ? "active" : "disabled")} ${p.emergency ? '<span class="v-badge warn">' + L("اضطراری", "Emergency") + "</span>" : ""}</p><p class="v-meta">${esc(SV.meta.providers[p.type]?.label || p.type)} · ${esc(p.location)} · ${p.health ? (p.health.ok ? `<span class="sv-health-ok">${vIcon("check-circle-2")} ${p.health.ms} ms</span>` : `<span class="sv-health-warn">${vIcon("triangle-alert")} ${esc(vError(p.health.error))}</span>`) : L("اتصال آزمایش نشده", "Not tested")}${p.type==="wizard_xray" && p.health?.ok && Number.isFinite(p.health.balance)?`<br>${L("موجودی تأمین‌کننده در آخرین آزمون","Provider balance at last test")}: ${vMoney(p.health.balance)} · ${p.health.unlimited?L("نامحدود فعال","Unlimited enabled"):L("نامحدود غیرفعال","Unlimited disabled")}`:""}</p></div><div class="v-actions">${svBtn(L("ویرایش", "Edit"), "svPanelEdit", `data-id="${p.id}"`)}${svBtn(L("آزمایش", "Test"), "svTestPanel", `data-id="${p.id}"`)}${p.type === "wizard_xray" ? svBtn(L("ساخت پلن‌های پیشنهادی", "Install recommended plans"), "svWizardPlans", `data-id="${p.id}"`, true) : ""}${p.capabilities.includes("inbounds") ? svBtn(L("منابع", "Resources"), "svResources", `data-id="${p.id}"`) : ""}${p.capabilities.includes("nodes") ? svBtn(L("نودها", "Nodes"), "svNodes", `data-id="${p.id}"`) : ""}</div></div>`,
           )
           .join("")
       : vEmpty(
@@ -465,6 +466,14 @@ async function svPanels() {
     svBtn(L("پنل جدید", "New provider"), "svPanelEdit", "", true),
   );
 }
+ACTIONS.svWizardPlans = async (d, el) => {
+  el.disabled=true;
+  try {
+    const r=await svAPI("/panels/"+d.id+"/wizard-plans",{method:"POST"});
+    toast(L("پلن‌ها آماده شدند: ","Plans ready: ")+r.rows.length+(r.unlimited?"":L("؛ نامحدود فعال نیست","; unlimited unavailable")),"success");
+    await svRefresh();
+  } finally {el.disabled=false;}
+};
 ACTIONS.svPanelEdit = async (d) => {
   const p = SV.cache.panels?.find((p) => p.id === d.id) || {
     type: "stock",
@@ -910,12 +919,22 @@ async function svOperations() {
         ? d.rows
             .map(
               (o) =>
-                `<div class="v-row"><div class="v-row-main"><p class="text-sm">${esc(o.planTitle)} · ${esc(o.kind)} ${svBadge(o.status)}</p><p class="v-meta">${esc(o.userId)} · ${vMoney(o.amount)} · ${fmtDate(o.createdAt)}<br><span class="v-code">${o.id}</span>${o.error ? "<br>" + esc(vError(o.error)) : ""}</p></div><div class="v-actions">${o.status === "queued" ? svBtn(L("اجرای نوبت", "Run now"), "svOperation", `data-id="${o.id}" data-action="run"`) + svBtn(L("لغو و آزادسازی", "Cancel & release"), "svOperation", `data-id="${o.id}" data-action="cancel"`) : ""}${["sending", "review"].includes(o.status) ? svBtn(L("تطبیق با پنل", "Reconcile"), "svOperation", `data-id="${o.id}" data-action="reconcile"`) + svBtn(L("لغو فقط اگر اجرا نشده", "Cancel if not applied"), "svOperation", `data-id="${o.id}" data-action="cancel"`) : ""}</div></div>`,
+                `<div class="v-row"><div class="v-row-main"><p class="text-sm">${esc(o.planTitle)} · ${esc(o.kind)} ${svBadge(o.status)}</p><p class="v-meta">${esc(o.userId)} · ${vMoney(o.amount)} · ${fmtDate(o.createdAt)}<br><span class="v-code">${o.id}</span>${o.error ? "<br>" + esc(vError(o.error)) : ""}</p></div><div class="v-actions">${o.status === "queued" ? svBtn(L("اجرای نوبت", "Run now"), "svOperation", `data-id="${o.id}" data-action="run"`) + svBtn(L("لغو و آزادسازی", "Cancel & release"), "svOperation", `data-id="${o.id}" data-action="cancel"`) : ""}${["sending", "review"].includes(o.status) ? svBtn(L("تطبیق با پنل", "Reconcile"), "svOperation", `data-id="${o.id}" data-action="reconcile"`) + (o.provider==="wizard_xray" ? (o.status==="review"?svBtn(L("بررسی دستی ویزارد", "Manual Wizard review"),"svWizardReview",`data-id="${o.id}" data-kind="${esc(o.kind)}"`):"") : svBtn(L("لغو فقط اگر اجرا نشده", "Cancel if not applied"), "svOperation", `data-id="${o.id}" data-action="cancel"`)) : ""}</div></div>`,
             )
             .join("") + svPaginator(d)
         : vEmpty(L("عملیات در صف نیست.", "No queued operations."))),
   );
 }
+ACTIONS.svWizardReview = async (d) => {
+  SV.edit={id:d.id};
+  vModal(L("بررسی دستی ویزارد","Manual Wizard review"),vNote(L("فقط پس از بررسی گردش حساب و سرویس‌ها در ربات تأمین‌کننده تصمیم بگیرید. این عملیات هیچ درخواست خرید جدیدی نمی‌فرستد.","Check the upstream wallet ledger and services before deciding. No new purchase request will be sent."),true)+vSelect("wr-decision",L("نتیجه قطعی","Confirmed outcome"),[["",L("انتخاب کنید","Choose")],["applied",L("انجام شده و مبلغ کسر شده","Applied and charged")],["not_applied",L("انجام نشده و مبلغ کسر نشده / برگشته","Not applied and no charge / refunded")]],"")+(d.kind==="buy"?vField("wr-username",L("شناسه واقعی سرویس در صورت انجام","Actual service ID if applied"),"",'dir="ltr" maxlength="9"'):"")+vArea("wr-evidence",L("مدرک بررسی (شماره تراکنش یا توضیح)","Evidence (transaction reference or explanation)"),"",3)+vCheck("wr-confirm",L("نتیجه را شخصاً در تأمین‌کننده بررسی کرده‌ام","I verified the outcome with the provider"),false),"svWizardReviewSave");
+};
+ACTIONS.svWizardReviewSave = async () => {
+  const b={decision:vVal("wr-decision"),username:vVal("wr-username"),evidence:vVal("wr-evidence"),confirm:vOn("wr-confirm")};
+  if(!b.confirm || !b.decision || b.evidence.trim().length<8) throw new Error(L("تأیید و مدرک بررسی لازم است.","Confirmation and evidence required."));
+  await svAPI("/operations/"+SV.edit.id+"/wizard-review",{method:"POST",body:b});
+  closeModal(); toast(t("saved"),"success"); svRefresh();
+};
 ACTIONS.svOperation = async (d, el) => {
   el.disabled = true;
   try {

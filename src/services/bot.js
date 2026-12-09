@@ -42,6 +42,12 @@ const amount = (n, lang) =>
   tr("تومان", "toman", lang);
 export function serviceError(code, lang = "fa") {
   const map = {
+    wizard_insufficient_balance: ["موجودی تأمین‌کننده کافی نیست؛ لطفاً بعداً تلاش کنید.","Provider balance is insufficient. Please try later."],
+    wizard_price_below_cost_floor: ["قیمت پلن نیاز به به‌روزرسانی دارد؛ با پشتیبانی تماس بگیرید.","Plan pricing needs an update. Contact support."],
+    wizard_unlimited_unavailable: ["پلن نامحدود فعلاً در دسترس نیست.","Unlimited data is unavailable."],
+    wizard_live_info_required: ["اطلاعات لحظه‌ای سرویس در دسترس نیست؛ بعداً تلاش کنید.","Live service data is unavailable."],
+    wizard_busy: ["تأمین‌کننده در حال پردازش است؛ بعداً تلاش کنید.","Provider busy. Try later."],
+    wizard_manual_review_required: ["نتیجه نیاز به بررسی مدیر دارد؛ خرید را تکرار نکنید.","Manual review required. Do not repeat the purchase."],
     insufficient_balance: [
       "موجودی یا اعتبار قابل استفاده کافی نیست؛ ابتدا کیف پول را شارژ کنید.",
       "Insufficient available balance. Top up your wallet first.",
@@ -356,7 +362,7 @@ async function showQuote(env, user, lang, q) {
   await say(
     env,
     user,
-    `🧾 ${q.planTitle}\n${q.volumeGB} GB · ${q.days} ${tr("روز", "days", lang)}\n${tr("مبلغ نهایی", "Total", lang)}: ${amount(q.amount, lang)}\n${tr("اعتبار قابل استفاده", "Available", lang)}: ${amount(q.available, lang)}${q.shortfall ? "\n" + tr("کسری موجودی", "Shortfall", lang) + ": " + amount(q.shortfall, lang) : ""}`,
+    `🧾 ${q.planTitle}\n${q.volumeGB?q.volumeGB+" GB":tr("حجم نامحدود","Unlimited data",lang)} · ${q.days} ${tr("روز", "days", lang)}\n${tr("مبلغ نهایی", "Total", lang)}: ${amount(q.amount, lang)}\n${tr("اعتبار قابل استفاده", "Available", lang)}: ${amount(q.available, lang)}${q.shortfall ? "\n" + tr("کسری موجودی", "Shortfall", lang) + ": " + amount(q.shortfall, lang) : ""}`,
     [
       [
         btn(

@@ -1,3 +1,4 @@
+import { WizardProvider, WIZARD } from "./wizard-provider.js";
 import { ModernProvider, isModernProvider, validateModernOptions } from "./modern-providers.js";
 import { x25519 } from "@noble/curves/ed25519.js";
 import {
@@ -36,6 +37,7 @@ const standard = [
   "reset",
 ];
 export const PROVIDERS = {
+  [WIZARD]: { label: "Wizard Xray API", capabilities: ["create","read","renew","volume","time","toggle","delete","revoke","inbounds"], hint: "Wholesale API /bot/api/v1/ — Bearer key" },
   remnawave: {
     label: "Remnawave",
     capabilities: [...standard, "revoke", "nodes", "inbounds"],
@@ -161,6 +163,9 @@ export async function savePanel(env, body, existing = {}) {
   };
   assert(p.title, "panel_title_required");
   assert(p.type === "stock" || publicHTTPS(p.url), "panel_https_required");
+  if(existing.id && (p.type===WIZARD || existing.type===WIZARD) && (existing.url!==p.url || existing.type!==p.type)) {
+    assert(!(await list(env,"service")).some(x=>x.panelId===p.id) && !(await list(env,"operation")).some(x=>x.panelId===p.id) && !(await list(env,"plan")).some(x=>x.panelId===p.id), "wizard_existing_accounts");
+  }
   validateModernOptions(p.type, p.options);
   assert(JSON.stringify(p.options).length < 15000, "panel_options_too_large");
   assert(!p.fallbackPanelId || p.fallbackPanelId !== p.id, "fallback_cycle");
@@ -189,6 +194,17 @@ export async function savePanel(env, body, existing = {}) {
     await env.BOT_KV.delete(key("login", p.id));
   }
   assert(p.type === "stock" || p.credentials, "panel_credentials_required");
+  if (p.type === WIZARD) {
+    assert(new URL(p.url).pathname.endsWith("/api/v1"), "wizard_api_url_required");
+    assert(!p.emergency && !p.fallbackPanelId, "wizard_fallback_unsupported");
+    const secret = await unseal(env, p.credentials);
+    assert(/^[A-Za-z0-9]{32}$/.test(secret.token || ""), "wizard_api_key_required");
+    // Pin the upstream account, including when a leaked API key is rotated.
+    if(!existing.wizardAccountId || existing.url!==p.url || body.secret?.token) {
+      const account=await new WizardProvider(p,secret).account();
+      p.wizardAccountId=String(account.user_id);
+    }
+  }
   if (isModernProvider(p.type)) {
     const secret = await unseal(env, p.credentials);
     assert(secret.token, "panel_token_required");
@@ -267,6 +283,7 @@ class Connector {
     this.secret = secret;
     this.type = panel.type;
     this.options = panel.options || {};
+    this.wizard = this.type === WIZARD ? new WizardProvider(panel,secret) : null;
     this.modern = isModernProvider(this.type) ? new ModernProvider(this, normalize) : null;
   }
   get caps() {
@@ -403,6 +420,7 @@ class Connector {
       : "/panel/api/inbounds";
   }
   async resources() {
+    if (this.wizard) return this.wizard.resources();
     if (this.modern) return this.modern.resources();
     if (this.type === "pasarguard") return this.call("/api/groups");
     if (this.type.startsWith("marz"))
@@ -442,6 +460,7 @@ class Connector {
     return [];
   }
   async health() {
+    if (this.wizard) return this.wizard.health();
     if (this.modern) return this.modern.health();
     if (this.type === "stock") return { ok: true, kind: "local_inventory" };
     const start = Date.now();
@@ -481,6 +500,7 @@ class Connector {
     return this.call("/api/node/" + nodeId + "/reconnect", "POST", {});
   }
   async get(account) {
+    if (this.wizard) return this.wizard.get(account);
     if (this.modern) return this.modern.get(account);
     const username = encodeURIComponent(account.username);
     if (isMarzLike(this.type)) {
@@ -778,6 +798,7 @@ class Connector {
     return null;
   }
   async create(a) {
+    if (this.wizard) return this.wizard.create(a);
     this.supported("create");
     if (this.modern) return this.modern.create(a);
     let result;
@@ -1073,6 +1094,7 @@ class Connector {
     );
   }
   async update(a, desired) {
+    assert(!this.wizard, "wizard_explicit_operation_required");
     this.supported("renew");
     if (this.modern) return this.modern.update(a, desired);
     if (isMarzLike(this.type)) {
@@ -1268,6 +1290,7 @@ class Connector {
     return result;
   }
   async toggle(a, enabled) {
+    if (this.wizard) return this.wizard.toggle(a, enabled);
     this.supported("toggle");
     if (this.modern) return this.modern.toggle(a, enabled);
     if (this.type === "guard")
@@ -1335,6 +1358,7 @@ class Connector {
       );
   }
   async remove(a) {
+    if (this.wizard) return this.wizard.remove(a);
     this.supported("delete");
     if (this.modern) return this.modern.remove(a);
     if (this.type === "guard")
@@ -1460,6 +1484,7 @@ class Connector {
       });
   }
   async revoke(a, newUUID, newSubId) {
+    if (this.wizard) return this.wizard.revoke(a);
     this.supported("revoke");
     if (this.modern) return this.modern.revoke(a);
     if (this.type === "alireza_inbound") {
@@ -1529,6 +1554,7 @@ export function prepareAccount(
   ownerId,
   customName = "",
 ) {
+  if (panel.type === WIZARD) assert(!customName && !plan.firstUse && plan.days>0, "wizard_finite_duration_required");
   const username = customName || `bp_${ownerId}_${operationId.slice(0, 10)}`;
   assert(
     /^[a-zA-Z][a-zA-Z0-9_\-]{2,59}$/.test(username),
@@ -1550,6 +1576,7 @@ export function prepareAccount(
     expiresAt: plan.days ? epoch() + plan.days * 86400 : 0,
     firstUse: !!plan.firstUse,
   };
+  if (panel.type===WIZARD) a.volumeGB=plan.volumeGB;
   if (isModernProvider(panel.type)) {
     validateModernOptions(panel.type, a.options, true);
     if (panel.type === "remnawave") {

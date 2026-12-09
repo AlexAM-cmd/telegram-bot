@@ -1,3 +1,4 @@
+import { WIZARD, wizardDesired, wizardPreset } from "./wizard-provider.js";
 import { isModernProvider, validateModernOptions } from "./modern-providers.js";
 import { getUser, getSettings } from "../kv.js";
 import { resolveToken, sendToUser } from "../bot-api.js";
@@ -88,6 +89,9 @@ export async function savePlan(env, b, old = {}) {
       p.maxDays >= p.minDays,
     "invalid_custom_bounds",
   );
+  if (panel.type === WIZARD) {
+    assert(p.days > 0 && !p.firstUse && !p.custom, "wizard_fixed_plan_required");
+  }
   if (isModernProvider(panel.type)) {
     validateModernOptions(panel.type, { ...panel.options, ...p.options }, true);
     if (panel.type === "remnawave")
@@ -213,6 +217,7 @@ export async function catalogue(env, userId) {
     let panel;
     try {
       panel = await effectivePanel(env, p.panelId);
+      if(panel.type===WIZARD && panel.id!==p.panelId) continue;
     } catch {
       continue;
     }
@@ -230,7 +235,36 @@ export async function catalogue(env, userId) {
       capabilities: PROVIDERS[panel.type].capabilities,
     });
   }
-  return plans;
+  // Preserve existing catalogue ordering; sort Wizard presets by quota, unlimited last.
+  const sorted = plans.filter(p=>p.provider===WIZARD).sort((a,b)=>(a.volumeGB||Infinity)-(b.volumeGB||Infinity));
+  return plans.map(p=>p.provider===WIZARD?sorted.shift():p);
+}
+// Idempotent preset installation; existing prices/edits are deliberately preserved.
+export async function installWizardPlans(env, panelId) {
+  const panel=await get(env,"panel",panelId);
+  assert(panel?.type===WIZARD,"wizard_panel_required");
+  const api=await connector(env,panel), account=await api.wizard.account();
+  const presets=wizardPreset(account), rows=[];
+  for(const p of presets) {
+    const planId=(await hash(`wizard-plan:${panelId}:${p.volumeGB}:30`)).slice(0,32);
+    const old=await get(env,"plan",planId);
+    if(old){rows.push({id:old.id,volumeGB:old.volumeGB,price:old.price,existing:true});continue;}
+    const label=p.volumeGB?`${p.volumeGB} گیگ` : "نامحدود";
+    const recommended=p.volumeGB===50;
+    const saved=await savePlan(env,{panelId,title:recommended?`⭐ ${label} | پیشنهاد ما`:label,titleEn:recommended?"⭐ 50 GB | Recommended":p.volumeGB?`${p.volumeGB} GB`:"Unlimited data",description:recommended?"تعادل حجم و قیمت؛ مناسب مصرف روزمره و متوسط — اعتبار ۳۰ روز":({10:"برای مصرف سبک و پیام‌رسان‌ها",20:"برای مصرف سبک تا معمولی",60:"برای مصرف روزمره بیشتر",80:"برای مصرف بالا",100:"برای مصرف سنگین",0:"حجم نامحدود طبق شرایط تأمین‌کننده"}[p.volumeGB] || "اعتبار ۳۰ روز از زمان خرید"),category:"اشتراک ۳۰ روزه",days:30,volumeGB:p.volumeGB,price:p.price,extraGB:p.volumeGB?p.extraGB:0,extraDay:p.extraDay,enabled:true,roles:["customer","agent"]},{id:planId});
+    rows.push({id:saved.id,volumeGB:saved.volumeGB,price:saved.price,existing:false});
+  }
+  return {rows,unlimited:presets.some(p=>p.volumeGB===0),skipped:[10,20,50,60,80,100].filter(g=>!presets.some(p=>p.volumeGB===g))};
+}
+async function wizardCostCheck(env,api,q,remote) {
+  const {cost,balance}=await api.wizard.cost(q.kind,q.plan,q.units,remote);
+  const total=cost*q.quantity;
+  // Protect against account discounts, coupons and tariff changes. 25% markup is a floor, not net profit.
+  const settings=await serviceSettings(env);
+  const net=q.amount-Math.floor(q.amount*settings.purchaseCashback/100)-Math.floor(q.amount*settings.referralPercent/100);
+  assert(net>=Math.ceil(total*1.25),"wizard_price_below_cost_floor");
+  assert(balance>=total,"wizard_insufficient_balance");
+  return total;
 }
 export async function quote(env, userId, b) {
   const settings = await serviceSettings(env);
@@ -272,7 +306,15 @@ export async function quote(env, userId, b) {
     ? await get(env, "panel", service.panelId)
     : await effectivePanel(env, plan.panelId);
   assert(panel && panel.enabled, "panel_unavailable");
+  if (panel.type===WIZARD || (service && (await get(env,"panel",plan.panelId))?.type===WIZARD)) {
+    assert(panel.type===WIZARD && plan.panelId===panel.id,"wizard_plan_provider_mismatch");
+    assert(kind!=="trial" && !b.name && !plan.custom && !plan.firstUse,"wizard_fixed_plan_required");
+    assert(plan.panelId===panel.id,"wizard_plan_provider_mismatch");
+    assert(!service || (kind!=="buy" && !service.remoteAccount?.firstUse),"wizard_invalid_purchase");
+    if(service && ["time","volume"].includes(kind)) assert(plan.id===service.planId,"wizard_plan_provider_mismatch");
+  }
   const quantity = kind === "buy" ? integer(b.quantity || 1, 1, 10) : 1;
+  if(panel.type===WIZARD) assert(quantity===1,"wizard_single_purchase_required");
   const p = structuredClone(plan);
   let price = p.prices[a.role] ?? p.price;
   if (p.custom) {
@@ -349,6 +391,7 @@ export async function quote(env, userId, b) {
     kind,
     serviceId: service?.id || "",
     panelId: panel.id,
+    provider: panel.type,
     plan: p,
     planVersion: plan.updatedAt,
     quantity,
@@ -363,6 +406,11 @@ export async function quote(env, userId, b) {
     expiresAt: Date.now() + 300000,
     createdAt: Date.now(),
   };
+  if(panel.type===WIZARD){
+    const api=await connector(env,panel), remote=service?await api.get(service.remoteAccount):null;
+    if(service) assert(remote?.raw?.source==="panel","wizard_live_info_required");
+    await wizardCostCheck(env,api,q,remote);
+  }
   await put(env, "quote", q.id, q, { ttl: 900 });
   return quoteView(q, a);
 }
@@ -375,6 +423,7 @@ export const quoteView = (q, a) => ({
   quantity: q.quantity,
   days: q.plan.days,
   volumeGB: q.plan.volumeGB,
+  units: q.units,
   amount: q.amount,
   discount: q.discount,
   basePrice: q.basePrice,
@@ -452,6 +501,7 @@ export async function purchase(env, userId, quoteId) {
     );
   const panel = await get(env, "panel", q.panelId);
   assert(panel && panel.enabled, "panel_unavailable");
+  assert(!q.provider || q.provider===panel.type,"quote_changed");
   assert(
     services.filter(
       (s) =>
@@ -544,6 +594,7 @@ export const operationView = (o) => ({
   createdAt: o.createdAt,
   error: o.error || "",
   quantity: o.quantity,
+  provider: o.provider,
   paidAt: o.paidAt,
 });
 async function releaseOperation(env, o, reason) {
@@ -597,6 +648,7 @@ async function finalizeOperation(env, o) {
       lastSyncAt: Date.now(),
       paidTotal: (existing.paidTotal || 0) + o.amount,
       planId: o.kind === "renew" ? o.plan.id : existing.planId,
+      ...(o.provider===WIZARD && o.kind==="renew"?{title:o.plan.title}:{}),
     });
     services.push(existing);
   } else
@@ -703,6 +755,7 @@ export async function processOperation(env, operationId) {
   const panel = await get(env, "panel", o.panelId);
   assert(panel, "panel_not_found");
   if (o.status === "review") return o;
+  if(o.provider && o.provider!==panel.type) { await releaseOperation(env,o,"quote_changed"); return o; }
   o.status = "sending";
   o.attempts++;
   await put(env, "operation", o.id, o);
@@ -726,7 +779,40 @@ export async function processOperation(env, operationId) {
       }
     } else {
       const api = await connector(env, panel);
-      if (o.kind === "buy" || o.kind === "trial")
+      if(panel.type===WIZARD) {
+        assert(o.plan.panelId===panel.id && o.quantity===1,"wizard_plan_provider_mismatch");
+        if(o.kind==="buy"){
+          await wizardCostCheck(env,api,o,null);
+          for(let i=o.results.length;i<o.quantity;i++){
+            const a=o.accounts[i];
+            o.inFlightIndex=i;
+            await put(env,"operation",o.id,o);
+            // The upstream assigns a username and has no idempotency key. Persist the
+            // returned identity separately before committing the local operation.
+            const r=await api.create(a);
+            await put(env,"provider-progress",a.operationId,{username:r.username,result:r});
+            a.username=r.username;
+            o.results[i]=r;
+            delete o.inFlightIndex;
+            await put(env,"operation",o.id,o);
+          }
+        }else{
+          const svc=await ownedService(env,o.userId,o.serviceId),remote=await api.get(svc.remoteAccount);
+          assert(remote?.raw?.source==="panel","wizard_live_info_required");
+          await wizardCostCheck(env,api,o,remote);
+          o.beforeRemote={dataLimit:remote.dataLimit,expiresAt:remote.expiresAt,usedBytes:remote.usedBytes};
+          o.desired=wizardDesired(remote,o.kind,o.plan,o.units);
+          o.targetAccount={...svc.remoteAccount,...o.desired};
+          o.dispatched=true;
+          await put(env,"operation",o.id,o);
+          const result=await api.wizard.mutate(svc.remoteAccount,o.kind,o.plan,o.units);
+          // Response is the authoritative post-operation state (traffic may change while renewing).
+          o.results=[result];
+          o.desired={dataLimit:result.dataLimit,expiresAt:result.expiresAt};
+          Object.assign(o.targetAccount,o.desired);
+          await put(env,"operation",o.id,o);
+        }
+      } else if (o.kind === "buy" || o.kind === "trial")
         for (let i = o.results.length; i < o.quantity; i++) {
           const a = o.accounts[i];
           const existing = await api.get(a);
@@ -800,13 +886,14 @@ export async function processOperation(env, operationId) {
       });
       return committed;
     }
+    const wizardRejected=panel.type===WIZARD && !e.uncertain && e.remoteStatus>=400 && e.remoteStatus<500 && !o.results.length;
     const unsafe =
-      e.uncertain ||
+      !wizardRejected && (e.uncertain ||
       o.results.length > 0 ||
       o.createdRemote?.length ||
       (o.inFlightIndex !== undefined &&
         !(e.remoteStatus >= 400 && e.remoteStatus < 500)) ||
-      o.dispatched;
+      o.dispatched);
     if (unsafe) {
       o.status = "review";
       o.error = e.message;
@@ -829,6 +916,22 @@ export async function reconcileOperation(env, operationId) {
   const panel = await get(env, "panel", o.panelId);
   assert(panel && panel.type !== "stock", "manual_review_required");
   const api = await connector(env, panel);
+  if(panel.type===WIZARD){
+    if(o.serviceId){
+      // No reliable inference from quota/time alone: concurrent traffic and external
+      // actions may look identical. Only a stored successful response is sufficient.
+      assert(o.results?.[0]?.username && o.targetAccount?.username===o.results[0].username,"wizard_manual_review_required");
+    }else{
+      for(let i=0;i<o.quantity;i++){
+        const a=o.accounts[i], progress=await get(env,"provider-progress",a.operationId);
+        assert(progress?.result && progress.username===progress.result.username,"wizard_manual_review_required");
+        a.username=progress.username;
+        o.results[i]=progress.result;
+      }
+    }
+    await finalizeOperation(env,o);
+    return operationView(o);
+  }
   if (o.serviceId) {
     const svc = await get(env, "service", o.serviceId),
       r = await api.get(o.targetAccount || svc.remoteAccount);
@@ -859,6 +962,41 @@ export async function reconcileOperation(env, operationId) {
   await finalizeOperation(env, o);
   return operationView(o);
 }
+// Only administrators may make a reviewed decision after checking the upstream ledger.
+// Never infer paid creation from a matching quota alone; the operator supplies the actual ID.
+export async function resolveWizardReview(env, opId, body) {
+  const o=await get(env,"operation",opId), panel=o&&await get(env,"panel",o.panelId);
+  assert(o?.status==="review" && panel?.type===WIZARD && o.quantity===1,"wizard_manual_review_required");
+  assert(body.confirm===true && typeof body.evidence==="string" && body.evidence.trim().length>=8,"wizard_evidence_required");
+  const a=o.accounts[0], progress=a?await get(env,"provider-progress",a.operationId):null;
+  if(body.decision==="not_applied") {
+    assert(!progress && !o.results.length,"wizard_already_confirmed");
+    await releaseOperation(env,o,"wizard_operator_confirmed_not_applied");
+  } else if(body.decision==="applied") {
+    const api=await connector(env,panel);
+    if(o.serviceId){
+      const service=await ownedService(env,o.userId,o.serviceId);
+      const r=await api.get(service.remoteAccount);
+      assert(r?.raw?.source==="panel","wizard_live_info_required");
+      o.targetAccount={...service.remoteAccount,dataLimit:r.dataLimit,expiresAt:r.expiresAt};
+      o.results=[r];
+    }else{
+      const username=String(body.username||"").trim().toUpperCase();
+      assert(/^[A-Z0-9]{9}$/.test(username),"wizard_invalid_username");
+      assert(!progress || progress.username===username,"wizard_already_confirmed");
+      assert(!(await list(env,"service")).some(s=>s.panelId===panel.id && s.username===username),"wizard_username_already_assigned");
+      assert(!(await list(env,"operation")).some(other=>other.id!==o.id && other.panelId===panel.id && other.accounts?.some(ac=>ac.username===username)),"wizard_username_already_assigned");
+      const r=await api.get({username});
+      assert(r?.raw?.source==="panel" && r.dataLimit===a.dataLimit && r.raw.test!==true && Number.isFinite(r.raw.created_at) && r.raw.created_at>=Math.floor(o.createdAt/1000)-120 && r.raw.created_at<=epoch()+120,"wizard_manual_service_mismatch");
+      a.username=username; o.results=[r];
+      await put(env,"provider-progress",a.operationId,{username,result:r});
+    }
+    await put(env,"operation",o.id,o);
+    await finalizeOperation(env,o);
+  } else assert(false,"invalid_service_action");
+  await audit(env,"wizard_manual_resolution",{operationId:o.id,decision:body.decision,evidence:str(body.evidence,1000)});
+  return operationView(o);
+}
 export async function cancelOperation(env, userId, opId, admin = false) {
   const o = await get(env, "operation", opId);
   assert(o && (admin || o.userId === String(userId)), "operation_not_found");
@@ -866,6 +1004,8 @@ export async function cancelOperation(env, userId, opId, admin = false) {
     assert(admin && o.status === "review", "cannot_cancel_uncertain_operation");
     const p = await get(env, "panel", o.panelId),
       api = await connector(env, p);
+    // Missing response does not prove that a paid Wizard mutation did not happen.
+    assert(p.type!==WIZARD,"wizard_manual_review_required");
     if (o.serviceId) {
       const s = await get(env, "service", o.serviceId),
         r = await api.get(s.remoteAccount);
@@ -988,6 +1128,7 @@ export async function synchronize(env, serviceId) {
   const c = await connector(env, p);
   const r = await c.get(s.remoteAccount);
   assert(r, "remote_service_missing");
+  if(p.type===WIZARD) assert(r.raw?.source==="panel","wizard_live_info_required");
   Object.assign(s, {
     dataLimit: r.dataLimit,
     usedBytes: r.usedBytes,
@@ -1021,6 +1162,7 @@ export async function simpleServiceAction(
     ),
     "service_operation_pending",
   );
+  assert(!(panel.type===WIZARD && action==="move"), "wizard_migration_unsupported");
   if (action === "note") {
     s.note = str(body.note, 1000);
     await put(env, "service", s.id, s);
@@ -1066,14 +1208,18 @@ export async function simpleServiceAction(
   if (action === "revoke") {
     const uuid = crypto.randomUUID(),
       subId = id();
-    await c.revoke(s.remoteAccount, uuid, subId);
+    const rotated=await c.revoke(s.remoteAccount, uuid, subId);
+    if(panel.type===WIZARD) Object.assign(s,{subscriptionUrl:rotated.subscriptionUrl,configs:rotated.configs,remote:rotated.raw,status:rotated.status,dataLimit:rotated.dataLimit,usedBytes:rotated.usedBytes,expiresAt:rotated.expiresAt,lastSyncAt:Date.now()});
     s.remoteAccount.uuid = uuid;
     s.remoteAccount.subId = subId;
     s.ownerToken = randomToken();
     await put(env, "sub", await hash(s.ownerToken), s.id);
-  } else await c.toggle(s.remoteAccount, action === "enable");
+  } else {
+    const changed=await c.toggle(s.remoteAccount, action === "enable");
+    if(panel.type===WIZARD) Object.assign(s,{subscriptionUrl:changed.subscriptionUrl,configs:changed.configs,remote:changed.raw,status:changed.status,dataLimit:changed.dataLimit,usedBytes:changed.usedBytes,expiresAt:changed.expiresAt,lastSyncAt:Date.now()});
+  }
   await put(env, "service", s.id, s);
-  return synchronize(env, s.id);
+  return panel.type===WIZARD?s:synchronize(env, s.id);
 }
 async function connectionHash(remote) {
   return hash(
@@ -1142,6 +1288,7 @@ export async function decideServiceRequest(env, requestId, b) {
         );
       else if (recover) {
         const remote = await c.get(s.remoteAccount);
+        if(panel.type===WIZARD && remote) assert(remote.raw?.source==="panel","wizard_live_info_required");
         assert(
           !remote || remote.status === "disabled",
           "remote_disable_not_confirmed",
@@ -1166,6 +1313,7 @@ export async function decideServiceRequest(env, requestId, b) {
       assert(target && !target.banned, "target_unavailable");
       if (recover) {
         const current = await c.get(s.remoteAccount);
+        if(panel.type===WIZARD) assert(current?.raw?.source==="panel","wizard_live_info_required");
         assert(
           current && (await connectionHash(current)) !== r.intent.beforeHash,
           "remote_revoke_not_confirmed",
@@ -1180,6 +1328,7 @@ export async function decideServiceRequest(env, requestId, b) {
       r.status = "approved";
       const remote = await c.get(s.remoteAccount);
       assert(remote, "remote_service_missing");
+      if(panel.type===WIZARD) assert(remote.raw?.source==="panel","wizard_live_info_required");
       s.configs = remote.configs || [];
       s.subscriptionUrl = remote.subscriptionUrl || "";
       await commitJson(env, [
@@ -1239,7 +1388,8 @@ export async function serviceTick(env) {
       if (
         settings.deleteExpiredDays &&
         fresh.expiresAt > 0 &&
-        epoch() - fresh.expiresAt > settings.deleteExpiredDays * 86400
+        epoch() - fresh.expiresAt > settings.deleteExpiredDays * 86400 &&
+        !fresh.actionLock && !(await list(env,"operation")).some(o=>o.serviceId===fresh.id && ["queued","sending","review"].includes(o.status))
       ) {
         await (
           await connector(env, await get(env, "panel", fresh.panelId))
@@ -1303,6 +1453,7 @@ async function migrateService(env, request, service, body) {
       destination.type !== "stock",
     "migration_not_supported_for_panel",
   );
+  assert(source.type!==WIZARD && destination.type!==WIZARD,"wizard_migration_unsupported");
   const sourceApi = await connector(env, source),
     destApi = await connector(env, destination),
     current = await sourceApi.get(service.remoteAccount);

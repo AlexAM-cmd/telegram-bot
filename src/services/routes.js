@@ -48,6 +48,7 @@ import {
 import {
   catalogue,
   savePlan,
+  installWizardPlans,
   saveCoupon,
   createShelf,
   importStock,
@@ -60,6 +61,7 @@ import {
   synchronize,
   processOperation,
   reconcileOperation,
+  resolveWizardReview,
   cancelOperation,
   operationView,
   manualStockSale,
@@ -251,7 +253,7 @@ admin.post("/panels/:id/test", async (c) => {
   try {
     const api = await connector(c.env, p),
       health = await api.health();
-    p.health = { ok: true, ms: health.ms || 0, at: Date.now() };
+    p.health = { ok: true, ms: health.ms || 0, at: Date.now(), ...(p.type==="wizard_xray"?{balance:health.data.balance,unlimited:health.data.limits.unlimited_enabled===true}:{} ) };
     await put(c.env, "panel", p.id, p);
     return result(c, { health: p.health });
   } catch (e) {
@@ -281,6 +283,7 @@ admin.post("/panels/:id/nodes/:node/reconnect", async (c) => {
     ).reconnectNode(c.req.param("node")),
   });
 });
+admin.post("/panels/:id/wizard-plans", async (c) => result(c, await installWizardPlans(c.env,c.req.param("id"))));
 admin.get("/plans", async (c) =>
   result(c, { rows: recent(await list(c.env, "plan")) }),
 );
@@ -390,6 +393,7 @@ admin.post("/operations/:id/run", async (c) => {
 admin.post("/operations/:id/reconcile", async (c) =>
   result(c, { operation: await reconcileOperation(c.env, c.req.param("id")) }),
 );
+admin.post("/operations/:id/wizard-review", async (c) => result(c,{operation:await resolveWizardReview(c.env,c.req.param("id"),await body(c))}));
 admin.post("/operations/:id/cancel", async (c) =>
   result(c, {
     operation: await cancelOperation(c.env, "", c.req.param("id"), true),

@@ -764,3 +764,6 @@ img, svg, video { max-width: 100%; }
   .bottom-nav button { font-size: 9px; padding: 8px 2px; }
   .prize-ring { width: 112px; height: 112px; border-width: 9px; }
 }
+
+/* Wizard catalogue: editorial recommendation, not a claim of sales popularity. */
+.plan.wizard-recommended { border: 2px solid var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 15%, transparent); }

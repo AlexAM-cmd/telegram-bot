@@ -3,6 +3,7 @@ name = "telegram-bot"
 main = "src/index.js"
 compatibility_date = "2025-09-01"
 workers_dev = true
+keep_vars = true
 
 [[kv_namespaces]]
 binding = "BOT_KV"
@@ -15,7 +16,7 @@ not_found_handling = "single-page-application"
 run_worker_first = ["/api/*", "/telegram/*", "/pay/*", "/internal/*", "/service-pay/*", "/sub/*", "/sub-all/*", "/bots/*", "/cr-hook/*", "/cr-relay/*"]
 
 [vars]
-APP_VERSION = "3.6.0"
+APP_VERSION = "3.6.1"
 
 
 [[durable_objects.bindings]]
