@@ -1015,21 +1015,36 @@ npx wrangler tail
 </details>
 
 ---
+## Independent Development
 
-## 13. Creator and contact
+This repository is an independent fork of the original BotPanel project.
 
-<div align="center">
+### Original Creator
+aMirsEdighian
 
-<img src="assets/readme/creator-amirsedighian.svg" alt="aMirsEdighian" width="420">
+Original Repository:
+https://github.com/developerAmira/telegram-bot
 
-### Built and maintained by **aMirsEdighian**
+Telegram:
+https://t.me/developer_as
 
-For support, custom development or bug reports, click a logo:
+### Fork Developer
+AlexAM-cmd
 
-<a href="https://t.me/developer_as"><img src="assets/readme/telegram-logo.svg" alt="Telegram: @developer_as" height="76"></a>
-&nbsp;&nbsp;
-<a href="https://instagram.com/x.amirrezaa1"><img src="assets/readme/instagram-logo.svg" alt="Instagram: @x.amirrezaa1" height="76"></a>
+GitHub:
+https://github.com/AlexAM-cmd
 
-<a href="README.md"><img src="assets/readme/lang-fa.svg" alt="خواندن به فارسی" height="42"></a>
+### Additional Development
+- Wizard Xray API integration
+- Automated VPN subscription management
+- Subscription creation and renewal
+- Traffic and expiration management
+- Tiered pricing system
+- Sales and order management improvements
 
-</div>
+Original project authorship and credits
+are retained.
+
+This repository is an independent
+development fork, not an official release
+of the original project.
