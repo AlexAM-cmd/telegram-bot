@@ -1480,20 +1480,33 @@ npx wrangler tail
 
 ---
 
-## ۱۳. سازنده و راه‌های ارتباط
+## توسعه و اعتبار پروژه
 
-<div align="center">
+این مخزن نسخه توسعه‌یافته‌ای از پروژه اصلی BotPanel است.
 
-<img src="assets/readme/creator-amirsedighian.svg" alt="aMirsEdighian" width="420">
+**سازنده اصلی:**
 
-### ساخته و پشتیبانی‌شده توسط **aMirsEdighian**
+aMirsEdighian
 
-برای ارتباط، پشتیبانی، سفارش توسعه یا گزارش مشکل، روی لوگوها بزنید:
+مخزن اصلی:
+https://github.com/developerAmira/telegram-bot
 
-<a href="https://t.me/developer_as"><img src="assets/readme/telegram-logo.svg" alt="Telegram: @developer_as" height="76"></a>
-&nbsp;&nbsp;
-<a href="https://instagram.com/x.amirrezaa1"><img src="assets/readme/instagram-logo.svg" alt="Instagram: @x.amirrezaa1" height="76"></a>
+تلگرام:
+https://t.me/developer_as
 
-<a href="README.en.md"><img src="assets/readme/lang-en.svg" alt="Read in English" height="42"></a>
+**توسعه‌دهنده این نسخه:**
 
-</div>
+AlexAM-cmd
+
+https://github.com/AlexAM-cmd
+
+### توسعه‌های اختصاصی
+
+- اتصال Wizard Xray API
+- مدیریت خودکار سرویس‌های VPN
+- ساخت و تمدید اشتراک
+- مدیریت حجم و زمان
+- قیمت‌گذاری پلکانی
+- بهبود مدیریت سفارش‌ها
+
+اعتبار و سازندگی پروژه اصلی متعلق به سازنده اصلی آن است. این مخزن یک Fork مستقل با توسعه‌های اختصاصی است و انتشار رسمی سازنده اصلی محسوب نمی‌شود.
